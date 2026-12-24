@@ -15,7 +15,7 @@
  * @copyright  2026 PayzCore
  * @license    MIT
  * @link       https://payzcore.com
- * @version    1.0.2
+ * @version    1.0.3
  */
 
 if (!defined('WHMCS')) {
@@ -342,12 +342,17 @@ function payzcore_link($params)
                 $externalOrderId = 'WHMCS-' . $invoiceId . '-r' . substr(hash('sha256', (string)$existingPaymentId), 0, 8);
                 $existingPaymentId = null;
             } else {
+                // GET /v1/payments/:id returns expected_amount and no qr_code;
+                // the page renderer uses the field names of the create response.
+                $payment['amount'] = $payment['expected_amount'];
+
                 // Load static wallet fields from stored mapping
                 $mapping = _payzcore_getMappingByPaymentId($existingPaymentId);
                 if ($mapping) {
                     $payment['_notice']           = $mapping['notice'] ?? '';
                     $payment['_requires_txid']    = !empty($mapping['requires_txid']);
                     $payment['_confirm_endpoint'] = $mapping['confirm_endpoint'] ?? '';
+                    $payment['qr_code']           = _payzcore_readQrCode($mapping, $payment['address']);
                 }
 
                 // Still pending/confirming/partial - show existing payment details
@@ -425,6 +430,7 @@ function payzcore_link($params)
             'requires_txid'    => $requiresTxid ? 1 : 0,
             'confirm_endpoint' => $confirmEndpoint,
         ]);
+        _payzcore_storeQrCode($payment['id'], $payment['address'], $payment['qr_code'] ?? '');
 
         if ($testMode) {
             logTransaction('payzcore', [
@@ -708,6 +714,7 @@ function payzcore_activate()
         `notice` text DEFAULT NULL,
         `requires_txid` tinyint(1) NOT NULL DEFAULT 0,
         `confirm_endpoint` varchar(500) DEFAULT NULL,
+        `qr_code` mediumtext DEFAULT NULL,
         `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
         `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         PRIMARY KEY (`id`),
@@ -719,6 +726,7 @@ function payzcore_activate()
     @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `notice` text DEFAULT NULL");
     @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `requires_txid` tinyint(1) NOT NULL DEFAULT 0");
     @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `confirm_endpoint` varchar(500) DEFAULT NULL");
+    @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `qr_code` mediumtext DEFAULT NULL");
 
     // Try to sync config if credentials already set
     $gatewayParams = getGatewayVariables('payzcore');
@@ -837,7 +845,7 @@ function _payzcore_fetchConfig($apiUrl, $apiKey)
         CURLOPT_HTTPHEADER     => [
             'x-api-key: ' . $apiKey,
             'Accept: application/json',
-            'User-Agent: PayzCore-WHMCS/1.0.2',
+            'User-Agent: PayzCore-WHMCS/1.0.3',
         ],
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
@@ -981,6 +989,49 @@ function _payzcore_storePaymentId($invoiceId, $paymentId, $extra = [])
 }
 
 /**
+ * Keep the QR code of a new payment, so the invoice page can show it again.
+ *
+ * Runs after the payment is stored and never fails the page: without the
+ * column the client only loses the image on a later visit. The address is
+ * saved with the image, so a QR code of an earlier attempt is never shown.
+ *
+ * @param string $paymentId
+ * @param string $address
+ * @param string $qrCode    data:image/png;base64 URI from the create response
+ */
+function _payzcore_storeQrCode($paymentId, $address, $qrCode)
+{
+    if (!preg_match('/^data:image\/png;base64,[A-Za-z0-9+\/=]+$/', (string) $qrCode)) {
+        return;
+    }
+
+    $paymentId = preg_replace('/[^a-zA-Z0-9\-]/', '', $paymentId);
+
+    try {
+        @full_query(
+            "UPDATE `mod_payzcore_mappings` SET `qr_code` = '" . db_escape_string($address . '|' . $qrCode) . "'
+             WHERE `payment_id` = '" . db_escape_string($paymentId) . "'"
+        );
+    } catch (\Throwable $e) {
+        logTransaction('payzcore', ['payment_id' => $paymentId], 'QR code not stored');
+    }
+}
+
+/**
+ * Read the stored QR code, only if it belongs to the given address.
+ *
+ * @param array  $mapping
+ * @param string $address
+ * @return string QR data URI or empty string
+ */
+function _payzcore_readQrCode($mapping, $address)
+{
+    $parts = explode('|', (string) ($mapping['qr_code'] ?? ''), 2);
+
+    return count($parts) === 2 && $parts[0] === $address ? $parts[1] : '';
+}
+
+/**
  * Retrieve stored PayzCore payment ID for a WHMCS invoice.
  *
  * @param int $invoiceId
@@ -1050,6 +1101,7 @@ function _payzcore_ensureMappingTable()
         @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `notice` text DEFAULT NULL");
         @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `requires_txid` tinyint(1) NOT NULL DEFAULT 0");
         @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `confirm_endpoint` varchar(500) DEFAULT NULL");
+        @full_query("ALTER TABLE `mod_payzcore_mappings` ADD COLUMN `qr_code` mediumtext DEFAULT NULL");
     }
 }
 

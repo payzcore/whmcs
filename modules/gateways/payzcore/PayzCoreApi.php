@@ -168,7 +168,7 @@ class PayzCoreApi
      *
      * @throws PayzCoreApiException On network or API errors
      */
-    private function request($method, $path, array $body = null)
+    private function request($method, $path, ?array $body = null)
     {
         $url = $this->baseUrl . $path;
 
@@ -188,7 +188,7 @@ class PayzCoreApi
             CURLOPT_MAXREDIRS      => 0,
             CURLOPT_SSL_VERIFYPEER => true,
             CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_USERAGENT      => 'PayzCore-WHMCS/1.0.0',
+            CURLOPT_USERAGENT      => 'PayzCore-WHMCS/1.0.3',
         ]);
 
         if ($method === 'POST') {

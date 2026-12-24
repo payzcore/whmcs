@@ -1,12 +1,10 @@
-# PayzCore WHMCS module v1.0.2
+# PayzCore WHMCS module v1.0.3
 
 ## Fixed
-- **Pay again after expiry:** when a payment expired or was cancelled, the invoice page created a "new" payment with the same `external_order_id` (`WHMCS-{invoiceId}`). PayzCore returns the existing payment for a repeated order id, so the client got the expired payment back and could not pay. A new attempt now uses `WHMCS-{invoiceId}-r{8 hex}` (derived from the previous payment id, so reloading the page does not create duplicates). The callback accepts both formats, and still falls back to `metadata.invoiceId`.
-- `composer.json` version aligned with the module header.
+- **Amount and QR code missing on a reopened invoice:** on the second and later visits to an unpaid invoice, the payment page showed the address without the amount and without the QR code. The page now uses the amount returned by the API and the QR code saved when the payment was created. In micro-amount projects the exact amount is required for automatic matching, so this update is recommended for everyone.
+- The API client reports the correct module version; one deprecation notice on current PHP versions removed.
 
-## Included from 1.0.1 (never uploaded to the WHMCS Marketplace)
-- QR code visible on light backgrounds (standard black-on-white QR, white container with padding).
-
-**Marketplace:** the WHMCS Marketplace listing (product/8483) still shows v1.0.0; upload this ZIP there.
+## Updating
+Copy the files over the old ones. The mapping table gets one new column (`qr_code`) automatically. The webhook callback is unchanged.
 
 Docs: https://docs.payzcore.com/integrations/whmcs
